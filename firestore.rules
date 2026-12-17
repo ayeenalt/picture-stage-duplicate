@@ -3,7 +3,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function isTeacher() {
       return request.auth != null
-        && request.auth.uid == 'REPLACE_WITH_NEW_TEACHER_AUTH_UID';
+        && request.auth.uid == 'PYKhjMMzZKV3rwxTmUVw1CGarGB3';
     }
 
     // Existing one-hour guest links for the original experiment remain valid.
