@@ -1,0 +1,35 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isTeacher() {
+      return request.auth != null
+        && request.auth.uid == 'REPLACE_WITH_NEW_TEACHER_AUTH_UID';
+    }
+
+    function hasLiveStageClaim(stageId) {
+      let sessionPath = /databases/(default)/documents/guestSessions/$(request.auth.uid);
+      let claimPath = /databases/(default)/documents/stageGuests/$(stageId);
+      let settingsPath = /databases/(default)/documents/settings/stage-groups;
+      let session = firestore.get(sessionPath).data;
+      let claim = firestore.get(claimPath).data;
+      let settings = firestore.get(settingsPath).data;
+      return session.expiresAt > request.time
+        && claim.uid == request.auth.uid
+        && claim.expiresAt > request.time
+        && settings.groups[stageId].active == true
+        && settings.groups[stageId].generation == claim.generation;
+    }
+
+    match /uploads/{stageId}/{uid}/{fileName} {
+      allow read: if request.auth != null
+        && (isTeacher() || (request.auth.uid == uid && hasLiveStageClaim(stageId)));
+      allow create, update: if request.auth != null
+        && (isTeacher() || (request.auth.uid == uid && hasLiveStageClaim(stageId)))
+        && stageId.matches('stage-([1-9]|[12][0-9]|3[0-5])')
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp)');
+      allow delete: if request.auth != null
+        && (isTeacher() || (request.auth.uid == uid && hasLiveStageClaim(stageId)));
+    }
+  }
+}
