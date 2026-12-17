@@ -3,7 +3,7 @@ service firebase.storage {
   match /b/{bucket}/o {
     function isTeacher() {
       return request.auth != null
-        && request.auth.uid == 'REPLACE_WITH_NEW_TEACHER_AUTH_UID';
+        && request.auth.uid == 'PYKhjMMzZKV3rwxTmUVw1CGarGB3';
     }
 
     function hasLiveStageClaim(stageId) {
