@@ -1,12 +1,11 @@
-// Fill these values from the NEW Firebase project before publishing.
+// Firebase settings for the new picture-stage-duplicate project.
 window.FIREBASE_CONFIG = {
-  apiKey: "REPLACE_WITH_NEW_FIREBASE_WEB_API_KEY",
-  authDomain: "REPLACE_WITH_NEW_FIREBASE_PROJECT_ID.firebaseapp.com",
-  projectId: "REPLACE_WITH_NEW_FIREBASE_PROJECT_ID",
-  storageBucket: "REPLACE_WITH_NEW_FIREBASE_PROJECT_ID.firebasestorage.app",
-  appId: "REPLACE_WITH_NEW_FIREBASE_WEB_APP_ID",
+  apiKey: "AIzaSyDm6IBQKe4d3uRkpUG-xYSKy92bEfEwEV0",
+  authDomain: "picture-stage-duplicate.firebaseapp.com",
+  projectId: "picture-stage-duplicate",
+  storageBucket: "picture-stage-duplicate.firebasestorage.app",
+  appId: "1:105243611346:web:526040f1cecccb7c4c1d0b",
   teacherEmail: "",
-  // Set this to the teacher account UID created in the new Firebase project.
   teacherUid: "REPLACE_WITH_NEW_TEACHER_AUTH_UID",
   experimentalStageId: "classroom-35"
 };
