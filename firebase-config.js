@@ -6,6 +6,6 @@ window.FIREBASE_CONFIG = {
   storageBucket: "picture-stage-duplicate.firebasestorage.app",
   appId: "1:105243611346:web:526040f1cecccb7c4c1d0b",
   teacherEmail: "",
-  teacherUid: "REPLACE_WITH_NEW_TEACHER_AUTH_UID",
+  teacherUid: "PYKhjMMzZKV3rwxTmUVw1CGarGB3",
   experimentalStageId: "classroom-35"
 };
