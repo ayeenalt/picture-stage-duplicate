@@ -1279,8 +1279,50 @@ function expireGuestSession(auth) {
   auth.signOut();
 }
 
+async function clearAllGuestStagePictures() {
+  const items = firestore.collection('stages').doc(stageId).collection('items');
+  const groupIds = groups.map((group) => group.id);
+  const uploadedSources = new Set();
+  for (let offset = 0; offset < groupIds.length; offset += 30) {
+    const groupChunk = groupIds.slice(offset, offset + 30);
+    while (true) {
+      const remaining = await items.where('groupId', 'in', groupChunk).limit(450).get();
+      if (remaining.empty) break;
+      const batch = firestore.batch();
+      remaining.docs.forEach((document) => {
+        const item = document.data();
+        if (typeof item.src === 'string' && item.src.startsWith('https://firebasestorage.googleapis.com/')) {
+          uploadedSources.add(item.src);
+        }
+        batch.delete(document.ref);
+      });
+      await batch.commit();
+    }
+  }
+
+  if (!storage) return uploadedSources.size;
+  const sources = Array.from(uploadedSources);
+  let failedDeletes = 0;
+  for (let offset = 0; offset < sources.length; offset += 10) {
+    const results = await Promise.all(sources.slice(offset, offset + 10).map(async (source) => {
+      try {
+        await storage.refFromURL(source).delete();
+        return false;
+      } catch (error) {
+        if (error.code === 'storage/object-not-found') return false;
+        console.error('Could not delete an uploaded image while ending class.', error);
+        return true;
+      }
+    }));
+    failedDeletes += results.filter(Boolean).length;
+  }
+  return failedDeletes;
+}
+
 async function endClassAndSignOut() {
-  if (!window.confirm('Close all 35 stages and end the teacher session? Existing guest links will stop working.')) return;
+  if (!window.confirm('End class, close all stages, and permanently clear every picture from the 35 stages? Existing guest links will stop working.')) return;
+  let classEnded = false;
+  let failedUploadDeletes = 0;
   try {
     const settingsRef = firestore.collection('settings').doc('stage-groups');
     await firestore.runTransaction(async (transaction) => {
@@ -1296,12 +1338,28 @@ async function endClassAndSignOut() {
       });
       transaction.set(settingsRef, { groups: closedGroups }, { merge: true });
     });
+    classEnded = true;
+    failedUploadDeletes = await clearAllGuestStagePictures();
+    stageItemCounts = Object.fromEntries(groups.map((group) => [group.id, 0]));
+    stageItems.clear();
+    renderGroupGrid();
+  } catch (error) {
+    showToast(classEnded
+      ? `Class ended, but not all stage pictures could be cleared: ${error.message}`
+      : `Could not end the teacher session: ${error.message}`);
+    return;
+  }
+  try {
     if (teacherEditAuth) await teacherEditAuth.signOut();
     await firebase.auth().signOut();
-    window.location.replace(new URL('./', window.location.href));
   } catch (error) {
-    showToast(error.message || 'Could not end the teacher session.');
+    showToast(`All stage boards are empty, but sign-out failed: ${error.message}`);
+    return;
   }
+  showToast(failedUploadDeletes
+    ? `Class ended and all stages are empty, but ${failedUploadDeletes} uploaded file(s) could not be deleted.`
+    : 'Class ended. All 35 stages are empty.');
+  window.setTimeout(() => window.location.replace(new URL('./', window.location.href)), 1800);
 }
 
 function startFirebase() {
