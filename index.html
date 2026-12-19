@@ -15,7 +15,7 @@
     <script defer src="catalog.js"></script>
     <script defer src="group-data.js"></script>
     <script defer src="firebase-config.js"></script>
-    <script defer src="stage-app.js?v=20261217-expiring-guest"></script>
+    <script defer src="stage-app.js?v=20261219-guest-lease"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -60,7 +60,7 @@
       </main>
 
       <main class="group-workspace" id="group-workspace" hidden>
-        <div class="group-workspace-heading"><button class="group-back" id="group-back" type="button">← All stages</button><h2 id="active-group-title"></h2></div>
+        <div class="group-workspace-heading"><button class="group-back" id="group-back" type="button" title="Leave the stage and make it available to another guest">← All stages</button><h2 id="active-group-title"></h2></div>
         <div class="panel-grid single-stage-grid">
           <section class="stage-frame panel-stage" id="stage-a" data-panel="a" aria-label="Shared picture stage"><div class="stage-heading">SHARED STAGE</div><div class="stage-empty" id="stage-empty-a"><span class="stage-empty-icon" aria-hidden="true">🌟</span><strong>Ready for your ideas!</strong><span>Choose a picture below to add it to the stage.</span></div></section>
         </div>

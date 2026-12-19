@@ -28,6 +28,6 @@ Make `ayeenalt/picture-stage-duplicate` **Public** for GitHub Pages on GitHub Fr
 ## Access behavior
 
 - The teacher can open and manage all 35 stages, see which stages have a guest, edit or remove pictures, change stage names/access, and end class.
-- Each stage admits one guest at a time. The first guest to open an available stage claims it until the link expires or the teacher closes/reopens that stage. Other guests cannot read or edit that stage and can choose a different one.
+- Each stage admits one guest at a time. A guest can leave to release the stage immediately; otherwise, the claim renews while active and expires after five minutes without a heartbeat. The guest identity persists in the same browser so the guest can return after a reload; another guest still cannot enter while the claim is active.
 - The host chooses a local clock expiry time when creating a unique link. Its QR code represents that URL. Expiry shows an **Expired Link** screen; **End class & sign out** closes all stages and invalidates their guest sessions.
 - Guests can move, resize, and delete their own pictures and upload a replacement or another picture. Uploaded files live in Firebase Storage; stage picture records and progress live in Firestore.

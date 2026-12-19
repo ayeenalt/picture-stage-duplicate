@@ -34,6 +34,8 @@ const catalog = window.CARD_CATALOG || [];
 const stageId = window.STAGE_ID || firebaseConfig.experimentalStageId || 'classroom-35';
 const stageLockId = stageId === 'main' ? 'stage' : stageId;
 const groups = window.STAGE_GROUPS || [];
+const STAGE_CLAIM_LEASE_MS = 5 * 60 * 1000;
+const STAGE_CLAIM_HEARTBEAT_MS = 60 * 1000;
 const templateGroup = { id: 'template-stage', number: 'T', name: 'Teacher Template' };
 let teacherUserActive = false;
 let stageItemCounts = {};
@@ -64,6 +66,8 @@ let authFlowStarted = false;
 let guestExpired = false;
 let guestExpiryTimer;
 let guestJoinTimeout;
+let guestClaimHeartbeatTimer;
+let guestClaimHeartbeatWarningShown = false;
 let currentGuestLink = '';
 let currentGuestLinkExpiresAt = 0;
 let guestLinkExpiryTimer;
@@ -103,6 +107,11 @@ function createId() {
   const values = new Uint8Array(16);
   window.crypto.getRandomValues(values);
   return Array.from(values, (value) => value.toString(16).padStart(2, '0')).join('');
+}
+
+function stageClaimExpiryMillis(claim) {
+  const expiry = claim && (claim.leaseExpiresAt || claim.expiresAt);
+  return expiry && typeof expiry.toMillis === 'function' ? expiry.toMillis() : 0;
 }
 
 function cardsFor(categoryId) {
@@ -844,7 +853,7 @@ function renderGroupGrid() {
     availability.className = 'stage-availability';
     const stageIsOpen = stageConfig[group.id]?.active !== false;
     const guest = stageGuestClaims[group.id];
-    const guestActive = guest && guest.expiresAt && guest.expiresAt.toMillis() > Date.now()
+    const guestActive = guest && stageClaimExpiryMillis(guest) > Date.now()
       && Number(guest.generation) === Number(stageConfig[group.id]?.generation || 0);
     availability.textContent = !stageIsOpen ? 'Closed' : guestActive ? 'Guest joined' : 'Open';
     availability.dataset.active = String(stageIsOpen);
@@ -956,7 +965,7 @@ function subscribeToStageConfig(db, user) {
       if (stageGuestClaimExpiryTimer) window.clearTimeout(stageGuestClaimExpiryTimer);
       renderGroupGrid();
       const expiries = Object.values(stageGuestClaims)
-        .map((claim) => claim.expiresAt && claim.expiresAt.toMillis())
+        .map(stageClaimExpiryMillis)
         .filter((expiry) => expiry > Date.now());
       if (expiries.length) {
         stageGuestClaimExpiryTimer = window.setTimeout(
@@ -1079,7 +1088,10 @@ function subscribeToActiveGroup() {
     renderStage();
     updateLiveStageStatus();
   }, (error) => {
-    if (error.code === 'permission-denied' && guestLink) expireGuestSession(firebase.auth());
+    if (error.code === 'permission-denied' && guestLink) {
+      setStatus('Stage access changed', 'error');
+      showToast('This stage is no longer available to you. Return to stages and choose an open one.');
+    }
     else {
       setStatus('Could not read this group stage', 'error');
       showToast(`Firestore error: ${error.message}`);
@@ -1125,15 +1137,19 @@ async function selectGroup(groupId) {
         }
         if (existing.exists) {
           const lock = existing.data();
-          const stillOccupied = lock.expiresAt && lock.expiresAt.toMillis() > Date.now()
+          const claimExpiry = stageClaimExpiryMillis(lock);
+          const stillOccupied = claimExpiry > Date.now()
             && lock.generation === generation && lock.uid !== user.uid;
           if (stillOccupied) throw new Error('This stage already has a guest.');
           if (lock.uid === user.uid && lock.generation === generation
-            && lock.expiresAt && lock.expiresAt.toMillis() > Date.now()) return;
+            && claimExpiry > Date.now()) return;
         }
         transaction.set(lockRef, {
           uid: user.uid,
           expiresAt: firebase.firestore.Timestamp.fromMillis(expiresAt),
+          leaseExpiresAt: firebase.firestore.Timestamp.fromMillis(
+            Math.min(Date.now() + STAGE_CLAIM_LEASE_MS, expiresAt)
+          ),
           generation
         });
       });
@@ -1142,17 +1158,25 @@ async function selectGroup(groupId) {
         expireGuestSession(firebase.auth());
         return;
       }
-      showToast('This stage already has a guest. Choose another stage, or ask the teacher to reopen it.');
+      if (/already has a guest/i.test(error.message || '') || error.code === 'permission-denied') {
+        showToast('This stage is occupied. Choose another stage or try again when it is open.');
+      } else {
+        showToast(`Could not open this stage: ${error.message}`);
+        console.error('Could not claim the stage.', error);
+      }
       return;
     }
   }
   activeGroupId = group.id;
+  startGuestStageClaimHeartbeat();
   if (unsubscribeStageOverview) {
     unsubscribeStageOverview();
     unsubscribeStageOverview = null;
   }
   $('#create-guest-link').hidden = !teacherUserActive || group.id === templateGroup.id;
   $('#create-guest-link').textContent = 'New guest link for all stages';
+  $('#group-back').textContent = guestLink ? '← Leave stage' : '← All stages';
+  $('#group-back').title = guestLink ? 'Leave this stage and make it available to other guests' : '';
   drawQrCode();
   $('#active-group-title').textContent = `Stage ${group.number} | ${stageConfig[group.id]?.name || group.name}`;
   $('#group-browser').hidden = true;
@@ -1170,6 +1194,40 @@ async function selectGroup(groupId) {
     url.searchParams.set('group', activeGroupId);
     history.replaceState({}, '', url);
   }
+}
+
+function stopGuestStageClaimHeartbeat() {
+  if (guestClaimHeartbeatTimer) window.clearInterval(guestClaimHeartbeatTimer);
+  guestClaimHeartbeatTimer = null;
+}
+
+async function renewGuestStageClaim() {
+  if (!guestLink || !activeGroupId || activeGroupId === templateGroup.id || guestExpired) return;
+  const user = firebase.auth().currentUser;
+  const linkExpiresAt = Number(pageParams.get('expires') || 0);
+  const leaseExpiresAt = Math.min(Date.now() + STAGE_CLAIM_LEASE_MS, linkExpiresAt);
+  if (!user || !linkExpiresAt || leaseExpiresAt <= Date.now()) return;
+
+  try {
+    await firestore.collection('stageGuests').doc(activeGroupId).update({
+      leaseExpiresAt: firebase.firestore.Timestamp.fromMillis(leaseExpiresAt)
+    });
+    guestClaimHeartbeatWarningShown = false;
+  } catch (error) {
+    if (!guestClaimHeartbeatWarningShown) {
+      showToast('Could not renew this stage. Return to stages if access is lost.');
+      console.error('Could not renew the guest stage claim.', error);
+      guestClaimHeartbeatWarningShown = true;
+    }
+  }
+}
+
+function startGuestStageClaimHeartbeat() {
+  stopGuestStageClaimHeartbeat();
+  guestClaimHeartbeatWarningShown = false;
+  if (!guestLink || !activeGroupId || activeGroupId === templateGroup.id || guestExpired) return;
+  renewGuestStageClaim();
+  guestClaimHeartbeatTimer = window.setInterval(renewGuestStageClaim, STAGE_CLAIM_HEARTBEAT_MS);
 }
 
 function initializeStageSession(user, firestore, auth) {
@@ -1209,6 +1267,7 @@ function initializeStageSession(user, firestore, auth) {
 function expireGuestSession(auth) {
   if (guestExpired) return;
   guestExpired = true;
+  stopGuestStageClaimHeartbeat();
   if (guestExpiryTimer) window.clearTimeout(guestExpiryTimer);
   stageItems.clear();
   renderStage();
@@ -1282,9 +1341,9 @@ function startFirebase() {
           if (!/^[a-f0-9]{64}$/.test(guestToken) || expiresAt <= Date.now()) {
             throw new Error('This guest link is invalid or expired.');
           }
-          if (auth.currentUser) await auth.signOut();
-          await auth.setPersistence(firebase.auth.Auth.Persistence.NONE);
-          await auth.signInAnonymously();
+          if (auth.currentUser && !auth.currentUser.isAnonymous) await auth.signOut();
+          await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL);
+          if (!auth.currentUser) await auth.signInAnonymously();
           await firestore.collection('guestSessions').doc(auth.currentUser.uid).set({
             linkId: guestToken,
             expiresAt: firebase.firestore.Timestamp.fromMillis(expiresAt)
@@ -1466,9 +1525,17 @@ $('#manage-stages').addEventListener('click', () => {
 });
 $('#group-back').addEventListener('click', async () => {
   if (guestLink && !allStagesGuestLink) return;
+  const leavingGroup = activeGroupId;
+  stopGuestStageClaimHeartbeat();
   if (unsubscribeStage) unsubscribeStage();
-  if (guestLink && activeGroupId) {
-    await firestore.collection('stageGuests').doc(activeGroupId).delete().catch(() => {});
+  if (guestLink && leavingGroup) {
+    try {
+      await firestore.collection('stageGuests').doc(leavingGroup).delete();
+      showToast('Stage released. Another guest can join now.');
+    } catch (error) {
+      showToast(`Could not release the stage yet. It will become available within five minutes. ${error.message}`);
+      console.error('Could not release the guest stage claim.', error);
+    }
   }
   stageItems.clear();
   $('#group-workspace').hidden = true;
@@ -1476,6 +1543,8 @@ $('#group-back').addEventListener('click', async () => {
   $('.picture-panel').hidden = true;
   document.body.classList.remove('guest-in-stage');
   activeGroupId = '';
+  $('#group-back').textContent = '← All stages';
+  $('#group-back').title = '';
   subscribeToStageOverview();
   $('#create-guest-link').textContent = 'New guest link for all stages';
   if (teacherUserActive) $('#create-guest-link').hidden = false;
@@ -1483,5 +1552,9 @@ $('#group-back').addEventListener('click', async () => {
   url.searchParams.delete('group');
   history.replaceState({}, '', url);
 });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') renewGuestStageClaim();
+});
+window.addEventListener('online', renewGuestStageClaim);
 startFirebase();
 

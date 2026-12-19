@@ -97,12 +97,18 @@ service cloud.firestore {
         && hasStageGuestClaim(groupId);
     }
 
+    function isStageGuestClaimExpired(claim) {
+      return claim.keys().hasAny(['leaseExpiresAt'])
+        ? claim.leaseExpiresAt <= request.time
+        : claim.expiresAt <= request.time;
+    }
+
     function hasStageGuestClaim(groupId) {
       let claimPath = /databases/$(database)/documents/stageGuests/$(groupId);
       let settingsPath = /databases/$(database)/documents/settings/stage-groups;
       return exists(claimPath)
         && get(claimPath).data.uid == request.auth.uid
-        && get(claimPath).data.expiresAt > request.time
+        && !isStageGuestClaimExpired(get(claimPath).data)
         && exists(settingsPath)
         && get(settingsPath).data.groups[groupId].generation == get(claimPath).data.generation;
     }
@@ -212,15 +218,19 @@ service cloud.firestore {
         || (request.auth != null
           && (!exists(/databases/$(database)/documents/stageGuests/$(groupId))
             || resource.data.uid == request.auth.uid
-            || resource.data.expiresAt <= request.time
+            || isStageGuestClaimExpired(resource.data)
             || !isActiveStageGroup(groupId, resource.data.generation)));
       allow list: if isTeacher();
       allow create: if request.auth != null
-        && request.resource.data.keys().hasOnly(['uid', 'expiresAt', 'generation'])
+        && request.resource.data.keys().hasOnly(['uid', 'expiresAt', 'leaseExpiresAt', 'generation'])
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.expiresAt is timestamp
         && request.resource.data.expiresAt > request.time
         && request.resource.data.expiresAt == get(/databases/$(database)/documents/guestSessions/$(request.auth.uid)).data.expiresAt
+        && request.resource.data.leaseExpiresAt is timestamp
+        && request.resource.data.leaseExpiresAt > request.time
+        && request.resource.data.leaseExpiresAt <= request.time + duration.value(5, 'm')
+        && request.resource.data.leaseExpiresAt <= request.resource.data.expiresAt
         && request.resource.data.generation is number
         && isValidStage35GuestLink(
           get(/databases/$(database)/documents/guestSessions/$(request.auth.uid)).data.linkId,
@@ -229,11 +239,15 @@ service cloud.firestore {
         )
         && isActiveStageGroup(groupId, request.resource.data.generation);
       allow update: if request.auth != null
-        && request.resource.data.keys().hasOnly(['uid', 'expiresAt', 'generation'])
+        && request.resource.data.keys().hasOnly(['uid', 'expiresAt', 'leaseExpiresAt', 'generation'])
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.expiresAt is timestamp
         && request.resource.data.expiresAt > request.time
         && request.resource.data.expiresAt == get(/databases/$(database)/documents/guestSessions/$(request.auth.uid)).data.expiresAt
+        && request.resource.data.leaseExpiresAt is timestamp
+        && request.resource.data.leaseExpiresAt > request.time
+        && request.resource.data.leaseExpiresAt <= request.time + duration.value(5, 'm')
+        && request.resource.data.leaseExpiresAt <= request.resource.data.expiresAt
         && request.resource.data.generation is number
         && isValidStage35GuestLink(
           get(/databases/$(database)/documents/guestSessions/$(request.auth.uid)).data.linkId,
@@ -241,7 +255,7 @@ service cloud.firestore {
           groupId
         )
         && isActiveStageGroup(groupId, request.resource.data.generation)
-        && (resource.data.expiresAt <= request.time
+        && (isStageGuestClaimExpired(resource.data)
           || resource.data.generation != request.resource.data.generation
           || resource.data.uid == request.auth.uid);
       allow delete: if isTeacher()
